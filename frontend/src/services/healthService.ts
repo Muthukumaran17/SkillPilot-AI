@@ -1,18 +1,31 @@
-import type { HealthResponse } from '../types/health'
+import { apiRequest } from '../api/client'
+import type { DatabaseDetailedHealth } from '../api/types'
+import type { HealthResponse, LLMHealthStatus } from '../types/health'
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || 'http://127.0.0.1:8000'
+export function fetchHealthStatus(signal?: AbortSignal): Promise<HealthResponse> {
+  return apiRequest<HealthResponse>('/api/health', { signal })
+}
 
-export async function fetchHealthStatus(signal?: AbortSignal): Promise<HealthResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/health`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
+export function fetchDatabaseHealthStatus(
+  signal?: AbortSignal,
+): Promise<DatabaseDetailedHealth> {
+  return apiRequest<DatabaseDetailedHealth>('/api/health/db', { signal })
+}
+
+export function testExternalLlmConnection(signal?: AbortSignal): Promise<LLMHealthStatus> {
+  return apiRequest<LLMHealthStatus>('/api/health/llm/test', {
+    method: 'POST',
     signal,
   })
+}
 
-  if (!response.ok) {
-    throw new Error(`Health check returned HTTP ${response.status}`)
-  }
-
-  return (await response.json()) as HealthResponse
+export function selectSafeLlmProvider(
+  provider: 'ollama' | 'fallback',
+  signal?: AbortSignal,
+): Promise<LLMHealthStatus> {
+  return apiRequest<LLMHealthStatus>('/api/health/llm/provider', {
+    method: 'POST',
+    body: { provider },
+    signal,
+  })
 }

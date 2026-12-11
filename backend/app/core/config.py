@@ -15,7 +15,10 @@ class Settings(BaseSettings):
     debug: bool = True
     api_prefix: str = "/api"
 
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = (
+        "http://127.0.0.1:5174,http://localhost:5174,"
+        "http://127.0.0.1:5173,http://localhost:5173"
+    )
 
     db_host: str = "127.0.0.1"
     db_port: int = 3306
@@ -23,13 +26,12 @@ class Settings(BaseSettings):
     db_password: str = ""
     db_name: str = "skillpilot_db"
 
-    llm_provider: str = "fallback"
-    llm_model: str = "amazon.nova-lite-v1:0"
-    llm_api_key: str = ""
-    llm_base_url: str = ""
-    aws_region: str = "us-east-1"
-    aws_access_key_id: str = ""
-    aws_secret_access_key: str = ""
+    # Primary Local LLM Configuration (Strictly zero external/paid API usage)
+    llm_provider: str = "ollama"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5:1.5b"
+    ollama_timeout_seconds: float = 120.0
+    ollama_max_retries: int = 1
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_DIR / ".env"),
@@ -50,6 +52,7 @@ class Settings(BaseSettings):
             host=self.db_host,
             port=self.db_port,
             database=self.db_name,
+            query={"charset": "utf8mb4"},
         )
 
 

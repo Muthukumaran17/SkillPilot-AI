@@ -1,0 +1,9 @@
+{
+  "name": "skillpilot-backend",
+  "private": true,
+  "version": "0.1.0",
+  "description": "SkillPilot AI FastAPI backend scripts",
+  "scripts": {
+    "dev": "if exist .venv\\Scripts\\python.exe (.venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000) else (echo ERROR: backend\\.venv Python environment not found. && exit /b 1)"
+  }
+}

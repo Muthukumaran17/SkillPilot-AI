@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-**SkillPilot AI** is an adaptive personal learning agent built for college students preparing for campus placements (Vlinder AI Agent Hackathon — Track 2: Sidekick). Its core architectural goal is **cross-session adaptation**: demonstrating measurably different, personalized behavior by Session 5 compared to Session 1 using persisted student memories, performance telemetry, and explicit feedback.
+**SkillPilot AI** is an adaptive personal learning agent built for college students preparing for campus placements (Vlinder AI Agent Hackathon — Track 2: Sidekick). Its core architectural goal is **measurable cross-session adaptation**: demonstrating that later sessions (including Session 5) behave differently from Session 1 using persisted MySQL records, topic mastery, stored memories, and student feedback.
 
 ## 2. High-Level Architecture
 
@@ -10,63 +10,66 @@
 +-------------------------------------------------------------------+
 |                   Frontend (React + TypeScript)                   |
 |  Vite + Tailwind CSS + Lucide React + Recharts                    |
-|  - Dashboard Shell & Navigation                                   |
-|  - Health / Telemetry Status                                      |
-|  - Future: Roadmap, Practice Arena, Memory & Adaptation Views     |
+|  - Dashboard, AI Assistant, Session 1 vs 5 Comparison, Profile    |
+|  - Roadmap, Topic Mastery, Sessions, Question History, Memory     |
+|  - Feedback, Settings & Live System/AI Provider Status            |
 +---------------------------------+---------------------------------+
                                   | HTTP/JSON (CORS configured)
                                   v
 +-------------------------------------------------------------------+
 |                    Backend API (FastAPI + Pydantic)               |
-|  - /api/health (Application + MySQL readiness)                    |
-|  - Future: /api/sessions, /api/roadmap, /api/practice, /api/memory|
+|  - /api/health, /api/health/db                                    |
+|  - /api/students & /api/students/{id}/(roadmap|mastery|sessions|  |
+|    attempts|memories|feedback)                                    |
+|  - /api/agent/(chat|plan|learn|assess|adapt|history|execution-    |
+|    logs|comparison)                                               |
 +---------------------------------+---------------------------------+
                                   |
           +-----------------------+-----------------------+
           v                                               v
 +-----------------------------------+   +---------------------------+
-|     Multi-Agent Core (Phase 2+)   |   |   Configurable LLM Layer  |
-|  - Main Agent Orchestrator        |   |  - Amazon Nova Lite       |
-|  - Planning Agent                 |   |  - OpenAI-compatible API  |
-|  - Learning Agent                 |   |  - Deterministic Fallback |
-|  - Memory Manager                 |   +---------------------------+
-|  - Feedback & Adaptation Engine   |
+|     Multi-Agent Orchestration     |   |   LLMProvider Abstraction |
+|  - MainOrchestrator               |   |  - Deterministic Fallback |
+|  - PlanningAgent                  |   |    (Active when no key)   |
+|  - LearningAgent                  |   |  - OpenAI-compatible API  |
+|  - AssessmentAgent                |   |  - Amazon Nova Lite       |
+|  - AdaptationAgent                |   |    (Bedrock, optional)    |
+|  - AgentToolbox (15 MySQL tools)  |   +---------------------------+
+|  - Memory Manager (ranked/dedup)  |
 +-----------------+-----------------+
                   |
                   v
 +-----------------------------------+
-|     MySQL (skillpilot_db)         |
-|  - Student profiles & goals       |
-|  - Roadmaps & topic mastery       |
-|  - Question attempts & feedback   |
-|  - Cross-session agent memory     |
+|     MySQL 8.0 (skillpilot_db)     |
+|  1. students                      |
+|  2. roadmap_items                 |
+|  3. topic_masteries               |
+|  4. learning_sessions             |
+|  5. question_attempts             |
+|  6. agent_memories                |
+|  7. user_feedback                 |
+|  8. generated_questions           |
+|  9. agent_execution_logs          |
 +-----------------------------------+
 ```
 
 ## 3. Component Responsibilities
 
-### Frontend (`frontend/src/`)
-- **`layouts/`**: Responsive dark-navy SaaS dashboard shell with sidebar navigation and backend connectivity indicators.
-- **`services/`**: Typed API client boundary reading `VITE_API_BASE_URL` (never exposing backend secrets).
-- **`types/`**: Shared TypeScript contracts aligned with Pydantic response schemas.
-- **`components/`, `pages/`, `hooks/`, `utils/`**: Reserved modular layers for roadmap visualization (Recharts), practice workflows, and memory inspection in upcoming phases.
-
 ### Backend (`backend/app/`)
-- **`core/`**: Environment-backed `Settings` (`backend/.env`), CORS origins, and SQLAlchemy connection URL builder.
-- **`database/`**: SQLAlchemy engine (`mysql+pymysql`), session lifecycle (`get_db`), and safe health-check probe (`SELECT 1`).
-- **`api/` & `schemas/`**: Versioned `/api` FastAPI routes and strict Pydantic validation models.
+- **`core/config.py`**: Loads `backend/.env` for MySQL (`mysql+pymysql`) and LLM configuration (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, AWS Bedrock keys).
+- **`database/`**: Enforces `mysql+pymysql` connectivity (no SQLite fallback), session lifecycle (`get_db`, `session_scope`), and schema creation (`create_tables`).
+- **`services/llm_provider.py`**: `LLMProvider` validates structured Pydantic outputs from external LLM providers and falls back transparently to deterministic educational logic when `LLM_PROVIDER=fallback`, credentials are missing, or an external call fails. Never fabricates external LLM execution.
 - **`agents/`**:
-  - **Main Agent Orchestrator**: Routes user goals, diagnostic checks, practice sessions, and adaptation updates across specialized agents.
-  - **Planning Agent**: Generates and adjusts personalized placement preparation roadmaps across aptitude, DSA, and core CS topics.
-  - **Learning Agent**: Generates calibrated questions, hints, and explanations tailored to student mastery and preferred style.
-- **`memory/`**:
-  - **Memory Manager**: Persists and retrieves episodic session summaries, topic strengths/weaknesses, and learning preferences in MySQL.
-- **`evaluation/`**:
-  - **Feedback and Adaptation Engine**: Evaluates student answers, tracks accuracy/confidence trends, ingests explicit student feedback, and updates adaptation policies (difficulty, hint depth, pacing) across sessions.
-- **`services/`**: Configurable LLM adapter supporting Amazon Nova Lite, OpenAI-compatible endpoints, or deterministic offline fallback mode when no API key is configured.
+  - `MainOrchestrator`: Classifies chat intent, gathers `StudentContext`, invokes the specialized agent, and persists `AgentExecutionLog`.
+  - `PlanningAgent`: Generates multi-subject placement roadmaps (Quantitative Aptitude, Logical Reasoning, Verbal Ability, Programming Fundamentals) and daily tasks.
+  - `LearningAgent`: Generates validated, non-repetitive questions (`generated_questions`, hiding `correct_answer` prior to assessment) and adapts explanation complexity from memories/preferences.
+  - `AssessmentAgent`: Evaluates student answers, writes `question_attempts`, updates `topic_masteries`, and saves `weakness`/`strength` memories.
+  - `AdaptationAgent`: Evaluates attempts, memories, and feedback to update teaching strategy/difficulty with an explicit explanation of why each decision was made.
+  - `AgentToolbox`: 15 reusable tools delegating strictly through Phase 3 CRUD services.
+- **`memory/manager.py`**: Relevance-ranked retrieval and deduplicated storage in `agent_memories`.
+- **`evaluation/`**: Curated question templates, `validate_generated_question`, and `evaluate_student_answer`.
 
-## 4. Security & Configuration Boundaries
+## 4. Security & Authentication Status
 
-- All secrets (`DB_PASSWORD`, `LLM_API_KEY`, AWS credentials) live strictly in `backend/.env`, which is ignored by Git.
-- Frontend reads only public `VITE_*` configuration (`VITE_API_BASE_URL`).
-- Database errors are caught inside `check_database_health()` and reported via `/api/health` without exposing credentials or crashing the API process.
+- **Current Isolation**: Student-scoped API routes (`/api/students/{student_id}/...`), cross-student `session_id` ownership verification, server-side hiding of `correct_answer` prior to answer submission, and optional `X-Authenticated-Student-Id` header mismatch rejection (`403 Forbidden`) in `backend/app/api/dependencies.py`.
+- **Production Prerequisite**: Full user authentication (password hashing, login endpoints, and signed JWT/session verification) is **not yet implemented**. Do not expose SkillPilot AI publicly as a secure multi-user production application without implementing server-side authentication and deriving `student_id` from verified credentials.

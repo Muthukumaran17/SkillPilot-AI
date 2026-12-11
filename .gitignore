@@ -13,11 +13,25 @@ __pycache__/
 
 # Environment variables
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 backend/.env
 frontend/.env
-frontend/.env.local
+
+# Local databases & temporary files
+*.sqlite
+*.sqlite3
+*.db
+*.tmp
+tmp/
+
+# Local ML / Ollama model weights
+*.gguf
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
 
 # Build outputs
 dist/

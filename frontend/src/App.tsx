@@ -1,148 +1,305 @@
-import { useEffect, useState } from 'react'
-import { CheckCircle2, Database, RefreshCw, Server, Sparkles, XCircle } from 'lucide-react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { ApiError, getApiBaseUrl } from './api/client'
+import { FeedbackBanner } from './components/FeedbackBanner'
+import { LoadingSkeleton } from './components/LoadingSkeleton'
+import { useStudentWorkspace } from './hooks/useStudentWorkspace'
 import { DashboardLayout } from './layouts/DashboardLayout'
 import { fetchHealthStatus } from './services/healthService'
 import type { HealthResponse } from './types/health'
 
+const AttemptsPage = lazy(() =>
+  import('./pages/AttemptsPage').then((m) => ({ default: m.AttemptsPage })),
+)
+const AssistantPage = lazy(() =>
+  import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })),
+)
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+)
+const FeedbackPage = lazy(() =>
+  import('./pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
+)
+const MasteryPage = lazy(() =>
+  import('./pages/MasteryPage').then((m) => ({ default: m.MasteryPage })),
+)
+const MemoryPage = lazy(() =>
+  import('./pages/MemoryPage').then((m) => ({ default: m.MemoryPage })),
+)
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+)
+const RoadmapPage = lazy(() =>
+  import('./pages/RoadmapPage').then((m) => ({ default: m.RoadmapPage })),
+)
+const SessionComparisonPage = lazy(() =>
+  import('./pages/SessionComparisonPage').then((m) => ({ default: m.SessionComparisonPage })),
+)
+const SessionsPage = lazy(() =>
+  import('./pages/SessionsPage').then((m) => ({ default: m.SessionsPage })),
+)
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+)
+
 export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [healthError, setHealthError] = useState<string | null>(null)
+  const [healthDetail, setHealthDetail] = useState<string | null>(null)
+  const [healthLoading, setHealthLoading] = useState(true)
 
-  const loadHealth = async (signal?: AbortSignal) => {
-    setLoading(true)
-    setError(null)
+  const workspace = useStudentWorkspace()
+
+  const loadHealth = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
+    setHealthLoading(true)
+    setHealthError(null)
+    setHealthDetail(null)
     try {
       const data = await fetchHealthStatus(signal)
       setHealth(data)
+      return true
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setError(err instanceof Error ? err.message : 'Unable to reach backend API')
+        setHealthError(err instanceof Error ? err.message : 'Unable to reach backend API')
+        setHealthDetail(err instanceof ApiError ? err.detail : null)
         setHealth(null)
       }
+      return false
     } finally {
-      setLoading(false)
+      setHealthLoading(false)
     }
-  }
+  }, [])
+
+  const retryConnection = useCallback(async () => {
+    const [healthy] = await Promise.all([
+      loadHealth(),
+      workspace.refreshStudents(),
+    ])
+    if (healthy && workspace.activeStudentId !== null) {
+      await workspace.refreshWorkspaceData(workspace.activeStudentId)
+    }
+  }, [loadHealth, workspace.activeStudentId, workspace.refreshStudents, workspace.refreshWorkspaceData])
 
   useEffect(() => {
     const controller = new AbortController()
     void loadHealth(controller.signal)
     return () => controller.abort()
-  }, [])
+  }, [loadHealth])
 
-  const backendHealthy = error ? false : health ? health.status === 'healthy' : null
-  const backendStatusLabel = loading
-    ? 'Checking API connection...'
-    : error
-      ? 'Backend unreachable'
+  const backendHealthy = healthLoading
+    ? null
+    : !healthError && health !== null && health.database.status === 'connected'
+  const backendStatusLabel = healthLoading
+    ? 'Checking API...'
+    : healthError
+      ? 'API unreachable (check Uvicorn)'
+      : `API online (v${health?.version ?? '0.1.0'})`
+  const mysqlStatusLabel = healthLoading
+    ? 'MySQL: Checking...'
+    : healthError
+      ? 'MySQL: Unknown (API unreachable)'
       : health?.database.status === 'connected'
-        ? `API & MySQL connected (v${health.version})`
-        : `API degraded · DB ${health?.database.status ?? 'unknown'}`
+        ? `MySQL: Connected (${health.database.database})`
+        : `MySQL: Disconnected (${health?.database.database ?? 'skillpilot_db'})`
+  const llmStatus = health?.llm_status ?? null
+  const aiProviderLabel = healthError
+    ? 'Unavailable'
+    : !health
+      ? 'Checking...'
+      : llmStatus?.external_connected
+        ? 'Ollama Local: Connected'
+        : llmStatus && llmStatus.configured_provider !== 'fallback'
+          ? 'Fallback Active (Ollama Offline)'
+          : health.llm_provider === 'fallback'
+            ? 'Deterministic Fallback'
+            : health.llm_provider
+  const llmMetaLabel =
+    health && !healthError
+      ? llmStatus
+        ? `Provider: ${llmStatus.active_provider === 'ollama' ? 'Ollama Local' : llmStatus.active_provider} · ${llmStatus.model}`
+        : `Provider: ${health.llm_provider}`
+      : undefined
+  const llmDetailLabel =
+    llmStatus && !llmStatus.external_connected && llmStatus.configured_provider !== 'fallback'
+      ? llmStatus.detail ?? null
+      : null
+  const healthDiagnosticSuffix =
+    import.meta.env.DEV && typeof window !== 'undefined'
+      ? ` Target: ${getApiBaseUrl()}/api/health · Origin: ${window.location.origin}${
+          healthDetail ? ` · Detail: ${healthDetail}` : ''
+        }`
+      : ''
+  const showSeparateWorkspaceError =
+    Boolean(workspace.workspaceError) && workspace.workspaceError !== healthError
+
+  const renderSection = () => {
+    switch (workspace.activeSection) {
+      case 'dashboard':
+        return (
+          <DashboardPage
+            students={workspace.students}
+            activeStudent={workspace.activeStudent}
+            loading={workspace.studentsLoading || workspace.workspaceLoading}
+            roadmapItems={workspace.roadmapItems}
+            topicMasteries={workspace.topicMasteries}
+            sessions={workspace.sessions}
+            attempts={workspace.attempts}
+            memories={workspace.memories}
+            feedbackEntries={workspace.feedbackEntries}
+            onSelectStudent={workspace.selectStudent}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'assistant':
+        return (
+          <AssistantPage
+            activeStudent={workspace.activeStudent}
+            loading={
+              workspace.studentsLoading ||
+              (workspace.workspaceLoading && !workspace.activeStudent)
+            }
+            roadmapItems={workspace.roadmapItems}
+            topicMasteries={workspace.topicMasteries}
+            sessions={workspace.sessions}
+            memories={workspace.memories}
+            onRefreshWorkspace={() => workspace.refreshWorkspaceData()}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'comparison':
+        return (
+          <SessionComparisonPage
+            activeStudent={workspace.activeStudent}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'profile':
+        return (
+          <ProfilePage
+            students={workspace.students}
+            studentsLoading={workspace.studentsLoading}
+            activeStudent={workspace.activeStudent}
+            onSelectStudent={workspace.selectStudent}
+            onStudentCreated={workspace.onStudentCreated}
+            onStudentUpdated={workspace.onStudentUpdated}
+            onStudentDeleted={workspace.onStudentDeleted}
+          />
+        )
+      case 'roadmap':
+        return (
+          <RoadmapPage
+            activeStudent={workspace.activeStudent}
+            loading={workspace.workspaceLoading}
+            items={workspace.roadmapItems}
+            setItems={workspace.setRoadmapItems}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'mastery':
+        return (
+          <MasteryPage
+            activeStudent={workspace.activeStudent}
+            loading={workspace.workspaceLoading}
+            masteries={workspace.topicMasteries}
+            setMasteries={workspace.setTopicMasteries}
+            attempts={workspace.attempts}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'sessions':
+        return (
+          <SessionsPage
+            activeStudent={workspace.activeStudent}
+            loading={workspace.workspaceLoading}
+            sessions={workspace.sessions}
+            setSessions={workspace.setSessions}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'attempts':
+        return (
+          <AttemptsPage
+            activeStudent={workspace.activeStudent}
+            loading={workspace.workspaceLoading}
+            attempts={workspace.attempts}
+            setAttempts={workspace.setAttempts}
+            sessions={workspace.sessions}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'memory':
+        return (
+          <MemoryPage
+            activeStudent={workspace.activeStudent}
+            loading={workspace.workspaceLoading}
+            memories={workspace.memories}
+            setMemories={workspace.setMemories}
+            sessions={workspace.sessions}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'feedback':
+        return (
+          <FeedbackPage
+            activeStudent={workspace.activeStudent}
+            loading={workspace.workspaceLoading}
+            feedbackEntries={workspace.feedbackEntries}
+            setFeedbackEntries={workspace.setFeedbackEntries}
+            sessions={workspace.sessions}
+            onNavigate={workspace.setActiveSection}
+          />
+        )
+      case 'settings':
+        return (
+          <SettingsPage
+            health={health}
+            healthError={healthError}
+            onRefreshHealth={retryConnection}
+          />
+        )
+    }
+  }
 
   return (
-    <DashboardLayout backendStatusLabel={backendStatusLabel} backendHealthy={backendHealthy}>
-      <section className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0F172A] via-[#0B1124] to-[#111936] p-6 sm:p-8 shadow-2xl">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-purple-600/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-cyan-500/10 blur-3xl" />
-
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="max-w-2xl space-y-3">
-            <span className="inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              Adaptive Personal Learning Agent
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-              Campus Placement Companion Architecture Ready
-            </h2>
-            <p className="text-sm sm:text-base leading-relaxed text-slate-300">
-              Phase 1 initializes the React + Vite + TypeScript dashboard shell, FastAPI service
-              layer, MySQL persistence boundary, and modular multi-agent workspace.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void loadHealth()}
-            disabled={loading}
-            className="inline-flex items-center justify-center gap-2 self-start rounded-xl border border-blue-500/40 bg-blue-600/20 px-4 py-2.5 text-sm font-medium text-blue-200 transition hover:bg-blue-600/30 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Verify Health Check
-          </button>
-        </div>
-      </section>
-
-      <section className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="rounded-2xl border border-slate-800/90 bg-[#0B1124] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Backend API
-            </span>
-            <Server className="h-4 w-4 text-blue-400" />
-          </div>
-          <div className="mt-3 flex items-center gap-2.5">
-            {error ? (
-              <XCircle className="h-5 w-5 text-rose-400" />
-            ) : (
-              <CheckCircle2
-                className={`h-5 w-5 ${health ? 'text-cyan-400' : 'text-slate-500'}`}
-              />
-            )}
-            <p className="text-lg font-semibold text-white">
-              {loading ? 'Connecting...' : error ? 'Offline' : health?.status ?? 'Unknown'}
-            </p>
-          </div>
-          <p className="mt-2 text-xs text-slate-400">
-            {error
-              ? error
-              : health
-                ? `${health.app_name} v${health.version} (${health.environment})`
-                : 'Awaiting /api/health response'}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800/90 bg-[#0B1124] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              MySQL Persistence
-            </span>
-            <Database className="h-4 w-4 text-cyan-400" />
-          </div>
-          <div className="mt-3 flex items-center gap-2.5">
-            {health?.database.status === 'connected' ? (
-              <CheckCircle2 className="h-5 w-5 text-cyan-400" />
-            ) : (
-              <XCircle
-                className={`h-5 w-5 ${loading ? 'text-slate-500' : 'text-amber-400'}`}
-              />
-            )}
-            <p className="text-lg font-semibold text-white">
-              {loading ? 'Checking...' : health?.database.status ?? 'Unavailable'}
-            </p>
-          </div>
-          <p className="mt-2 text-xs text-slate-400">
-            {health?.database.detail
-              ? health.database.detail
-              : `Target schema: ${health?.database.database ?? 'skillpilot_db'}`}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800/90 bg-[#0B1124] p-5 sm:col-span-2 lg:col-span-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Agent Runtime Mode
-            </span>
-            <Sparkles className="h-4 w-4 text-purple-400" />
-          </div>
-          <p className="mt-3 text-lg font-semibold text-white">
-            {health?.llm_provider ?? 'Configurable LLM'}
-          </p>
-          <p className="mt-2 text-xs text-slate-400">
-            Orchestrator, Planning, Learning, Memory &amp; Adaptation modules scaffolded for Phase 2.
-          </p>
-        </div>
-      </section>
+    <DashboardLayout
+      activeSection={workspace.activeSection}
+      onNavigate={workspace.setActiveSection}
+      students={workspace.students}
+      activeStudentId={workspace.activeStudentId}
+      onSelectStudent={workspace.selectStudent}
+      backendStatusLabel={backendStatusLabel}
+      backendHealthy={backendHealthy}
+      mysqlStatusLabel={mysqlStatusLabel}
+      aiProviderLabel={aiProviderLabel}
+      llmMetaLabel={llmMetaLabel}
+      llmDetailLabel={llmDetailLabel}
+      onRetryConnection={() => void retryConnection()}
+    >
+      {healthError && (
+        <FeedbackBanner
+          type="error"
+          message={`Backend API unavailable: ${healthError} Start FastAPI on port 8000 and retry.${healthDiagnosticSuffix}`}
+          actionLabel="Retry Connection"
+          onAction={() => void retryConnection()}
+        />
+      )}
+      {health && health.database.status !== 'connected' && (
+        <FeedbackBanner
+          type="error"
+          message={`MySQL connection degraded (${health.database.database}): ${health.database.detail ?? 'Verify MySQL service and backend/.env.'}`}
+          actionLabel="Retry Connection"
+          onAction={() => void retryConnection()}
+        />
+      )}
+      {showSeparateWorkspaceError && workspace.workspaceError && (
+        <FeedbackBanner
+          type="error"
+          message={workspace.workspaceError}
+          onDismiss={workspace.clearWorkspaceError}
+        />
+      )}
+      <Suspense fallback={<LoadingSkeleton cards={2} rows={4} />}>
+        {renderSection()}
+      </Suspense>
     </DashboardLayout>
   )
 }
